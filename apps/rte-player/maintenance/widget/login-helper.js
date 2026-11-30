@@ -5,10 +5,10 @@
     var helperUrl = config.url.replace(/\/+$/, '');
     var originalFetch = window.fetch;
     window.fetch = function (input, options) {
-        var url = typeof input === 'string' ? input : input.url;
+        var url = input instanceof Request ? input.url : String(input);
         var target = new URL(url, window.location.href);
         if (target.origin !== 'https://www.rte.ie' ||
-                target.pathname !== '/servicelayer/api/idm/account/soip/login') {
+                !target.pathname.startsWith('/servicelayer/')) {
             return originalFetch.apply(this, arguments);
         }
         var request = new Request(input, options);

@@ -3,8 +3,7 @@
 //   TG4+       /tg4/sso/...       or  /tg4/user/...
 //   TG4+ DVR   /tg4/dvr?u=...     normalized clear +1 manifest (no account key)
 
-const RTE_PATH = '/servicelayer/api/idm/account/soip/login';
-const RTE_QUERY = '?isocode=IE';
+const RTE_PREFIX = '/servicelayer/';
 
 const TG4_ROUTES = [
     {prefix: '/sso/register', target: 'https://sso.tg4.ie/register', methods: ['POST']},
@@ -126,9 +125,9 @@ async function handleRteLogin(request, env, upstreamFetch, pathname, search) {
     const origin = request.headers.get('Origin');
     if (origin && origin !== 'null' && origin !== 'file://') return reply(403, {error: 'Origin is not allowed'});
     if (origin) headers.set('Access-Control-Allow-Origin', origin);
-    if (pathname !== RTE_PATH || search !== RTE_QUERY) return reply(404, {error: 'Unknown endpoint'});
+    if (!pathname.startsWith(RTE_PREFIX)) return reply(404, {error: 'Unknown endpoint'});
     if (request.method === 'OPTIONS') {
-        headers.set('Access-Control-Allow-Methods', 'POST');
+        headers.set('Access-Control-Allow-Methods', 'GET, POST');
         headers.set('Access-Control-Allow-Headers', 'Content-Type, X-RTE-Helper-Key');
         headers.set('Access-Control-Max-Age', '600');
         return new Response(null, {status: 204, headers});
@@ -137,42 +136,21 @@ async function handleRteLogin(request, env, upstreamFetch, pathname, search) {
     if (!(await helperKeyMatches(request.headers.get('X-RTE-Helper-Key') || '', env.SECRET_KEY))) {
         return reply(403, {error: 'Invalid helper key'});
     }
-    if (request.method !== 'POST') return reply(405, {error: 'POST is required'});
-    const reader = request.body?.getReader();
-    let body = '', size = 0;
+    if (request.method !== 'POST' && request.method !== 'GET') return reply(405, {error: 'GET or POST required'});
     try {
-        if (!reader) return reply(400, {error: 'Missing body'});
-        const decoder = new TextDecoder();
-        while (true) {
-            const {done, value} = await reader.read();
-            if (done) break;
-            size += value.byteLength;
-            if (size > 1024) {
-                await reader.cancel();
-                return reply(413, {error: 'Request is too large'});
-            }
-            body += decoder.decode(value, {stream: true});
-        }
-        body += decoder.decode();
-        const data = JSON.parse(body);
-        if (!data || Object.keys(data).length !== 1 || typeof data.deviceId !== 'string' || !/^\d{15}$/.test(data.deviceId)) {
-            return reply(400, {error: 'A 15 digit deviceId is required'});
-        }
-    } catch {
-        return reply(400, {error: 'Invalid body'});
-    }
-    try {
-        const response = await upstreamFetch('https://www.rte.ie' + RTE_PATH + RTE_QUERY, {
-            method: 'POST', headers: {'Accept': '*/*', 'Content-Type': 'application/json'},
-            body, redirect: 'manual', signal: AbortSignal.timeout(15000)
-        });
+        const upHeaders = {'Accept': '*/*'};
+        const ct = request.headers.get('Content-Type');
+        if (ct) upHeaders['Content-Type'] = ct;
+        const init = {method: request.method, headers: upHeaders, redirect: 'manual', signal: AbortSignal.timeout(15000)};
+        if (request.method === 'POST') init.body = await request.arrayBuffer();
+        const response = await upstreamFetch('https://www.rte.ie' + pathname + search, init);
         if (response.status >= 300 && response.status < 400) {
             await response.body?.cancel();
             return reply(502, {error: 'RTÉ redirect outside allowlist'});
         }
         return new Response(response.body, {status: response.status, headers});
     } catch {
-        return reply(502, {error: 'RTÉ login request unsuccessful'});
+        return reply(502, {error: 'RTÉ request unsuccessful'});
     }
 }
 
