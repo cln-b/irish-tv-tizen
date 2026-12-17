@@ -32,8 +32,7 @@ You’ll need [Tizen Studio](https://download.tizen.org/sdk/Installer/tizen-sdk_
     };
     ```
 
-1. Under Tools > Certificate Manager create a Samsung TV profile. The distributor certificate must include your TV’s DUID.
-: run
+1. Under Tools > Certificate Manager create a Samsung TV profile. The distributor certificate must include your TV’s DUID. To find it, run:
     ```bash
     /path/to/tizen-studio/tools/sdb connect <TV IP address>
     /path/to/tizen-studio/tools/sdb shell 0 getduid
@@ -48,7 +47,7 @@ Keep your configured project private because it contains your helper key. If you
 
 ## Known issues
 
-Startup can take 30–40 seconds on the TV, this is due to the app waiting for a successful sign in. The measurement notes are in [RTE-STARTUP.md](../../slop/RTE-STARTUP.md).
+Startup can take 30–40 seconds on the TV, this is due to the app waiting for a successful sign in. The measurement notes are in [STARTUP.md](../../docs/rte-player/STARTUP.md).
 
 Live DAI ad insertion is disabled on this build as it caused the app to lock up. Live playback uses the normal DASH stream; VOD ad behaviour is unchanged.
 
@@ -60,4 +59,4 @@ Channel-logo overrides come from RTÉ’s current configuration. Regular logos u
 
 The RTÉ frontend is bundled with the app. New website releases won’t replace those files, but changes to RTÉ’s APIs, DRM or external SDKs can still break things.
 
-The patching tools and original frontend files are in `maintenance`. See the [maintenance README](maintenance/README.md) for rebuilding and updating them.
+See [BUILDING.md](BUILDING.md) for build, test and update instructions.

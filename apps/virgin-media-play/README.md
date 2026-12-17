@@ -34,4 +34,4 @@ You’ll need [Tizen Studio](https://download.tizen.org/sdk/Installer/tizen-sdk_
 
 ## Release state
 
-The broadcaster UI snapshot is SimpleStream app **1.172.0**, core **1.16.0**. APIs and DRM services can change independently. See [maintenance](maintenance/README.md) and the [shared status notes](../../slop/STATUS.md).
+The broadcaster UI snapshot is SimpleStream app **1.172.0**, core **1.16.0**. APIs and DRM services can change independently. See [BUILDING.md](BUILDING.md) and the [shared status notes](../../docs/STATUS.md).

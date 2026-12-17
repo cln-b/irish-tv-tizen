@@ -36,8 +36,7 @@ You’ll need [Tizen Studio](https://download.tizen.org/sdk/Installer/tizen-sdk_
     };
     ```
 
-1. Under Tools > Certificate Manager create a Samsung TV profile. The distributor certificate must include your TV’s DUID.
-: run
+1. Under Tools > Certificate Manager create a Samsung TV profile. The distributor certificate must include your TV’s DUID. To find it, run:
     ```bash
     /path/to/tizen-studio/tools/sdb connect <TV IP address>
     /path/to/tizen-studio/tools/sdb shell 0 getduid

@@ -1,0 +1,130 @@
+name: Build Tizen WGTs
+
+on:
+  workflow_dispatch:
+    inputs:
+      rte_player:
+        description: Package RTÉ Player
+        type: boolean
+        required: false
+        default: false
+      tg4:
+        description: Package TG4+
+        type: boolean
+        required: false
+        default: false
+      virgin_media_play:
+        description: Package Virgin Media Play
+        type: boolean
+        required: false
+        default: false
+      create_release:
+        description: Create a new GitHub release
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.11.0'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Select apps
+        id: selection
+        shell: bash
+        env:
+          BUILD_RTE: ${{ inputs.rte_player }}
+          BUILD_TG4: ${{ inputs.tg4 }}
+          BUILD_VIRGIN: ${{ inputs.virgin_media_play }}
+        run: |
+          set -euo pipefail
+          apps=()
+          if [[ "$BUILD_RTE" == "true" ]]; then apps+=(rte-player); fi
+          if [[ "$BUILD_TG4" == "true" ]]; then apps+=(tg4); fi
+          if [[ "$BUILD_VIRGIN" == "true" ]]; then apps+=(virgin-media-play); fi
+
+          if ((${#apps[@]} == 0)); then
+            echo "Select at least one app to package." >&2
+            exit 1
+          fi
+
+          app_list=$(IFS=,; echo "${apps[*]}")
+          echo "apps=$app_list" >> "$GITHUB_OUTPUT"
+          echo "Selected apps: ${apps[*]}"
+
+      - name: Install selected app dependencies
+        shell: bash
+        env:
+          APP_LIST: ${{ steps.selection.outputs.apps }}
+        run: |
+          set -euo pipefail
+          IFS=',' read -r -a apps <<< "$APP_LIST"
+          for app in "${apps[@]}"; do
+            echo "Installing $app"
+            npm ci --prefix "apps/$app"
+          done
+
+      - name: Build and test selected apps
+        shell: bash
+        env:
+          APP_LIST: ${{ steps.selection.outputs.apps }}
+          RTE_PRIVATE_BUILD: '0'
+          TG4_LOGIN_HELPER: ''
+          TG4_LOGIN_HELPER_KEY: ''
+        run: |
+          set -euo pipefail
+          IFS=',' read -r -a apps <<< "$APP_LIST"
+          for app in "${apps[@]}"; do
+            echo "Building and testing $app"
+            npm --prefix "apps/$app" test
+          done
+
+      - name: Package unsigned WGTs
+        shell: bash
+        env:
+          APP_LIST: ${{ steps.selection.outputs.apps }}
+        run: |
+          set -euo pipefail
+          IFS=',' read -r -a apps <<< "$APP_LIST"
+          python3 scripts/package-release.py --apps "${apps[@]}"
+
+      - name: Upload WGTs
+        uses: actions/upload-artifact@v4
+        with:
+          name: irish-tv-tizen-wgts-${{ github.run_number }}
+          path: |
+            dist/*.wgt
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: ${{ inputs.create_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          date_utc=$(date -u +%Y%m%d)
+          title_date=$(date -u +%Y-%m-%d)
+          tag="wgt-${date_utc}-${GITHUB_RUN_ID}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/*.wgt dist/SHA256SUMS --clobber
+          else
+            gh release create "$tag" dist/*.wgt dist/SHA256SUMS \
+              --target "$GITHUB_SHA" \
+              --title "Irish TV apps ${title_date} (#${GITHUB_RUN_NUMBER})" \
+              --generate-notes
+          fi

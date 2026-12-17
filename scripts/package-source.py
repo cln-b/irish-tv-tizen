@@ -9,6 +9,6 @@ with ZipFile(out.with_suffix('.tmp'),'w',ZIP_DEFLATED) as z:
   rel=p.relative_to(root)
   if not p.is_file() or any(part in excluded for part in rel.parts) or p.name=='.DS_Store' or rel==Path('AGENTS.md'):continue
   if re.fullmatch(r'(?:author-signature|signature\d*)\.xml',p.name):continue
-  if p.suffix.lower() in ['.wgt','.zip','.har','.p12','.pem','.key','.log','.pyc'] or p.name.startswith('.env') or p.name=='.dev.vars':continue
+  if p.suffix.lower() in ['.wgt','.zip','.har','.p12','.key','.log','.pyc'] or p.name.startswith('.env') or p.name=='.dev.vars':continue
   z.write(p,'irish-tv-legacy/'+rel.as_posix())
 out.with_suffix('.tmp').replace(out);print(out)

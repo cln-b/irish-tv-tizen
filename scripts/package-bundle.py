@@ -1,20 +1,59 @@
-"""Create a dashboard/Studio-ready download for all apps, without build tools."""
+"""Create a repository ZIP without Git metadata, including built WGT releases."""
 from pathlib import Path
-from zipfile import ZipFile,ZIP_DEFLATED
-import subprocess,sys,hashlib
-root=Path(__file__).resolve().parents[1];subprocess.run([sys.executable,str(root/'scripts/check-release.py')],check=True)
-out=root/'dist'/('irish-tv-legacy-'+(root/'VERSION').read_text().strip()+'-ready-to-sign.zip')
-with ZipFile(out.with_suffix('.tmp'),'w',ZIP_DEFLATED) as z:
- z.writestr('irish-tv-legacy/README.md','# Ready-to-sign Irish TV apps\n\nImport the unsigned WGTs in releases/ into Tizen Studio and sign using your own Samsung TV certificate/DUID. Configure the RTÉ login Worker first using apps/rte-player/README.md. Virgin Media uses its own pairing flow and needs no Worker/Mac playback server. TG4+ includes native VOD and a clearly labelled Worldwide Live feed, with no Mac server. Editable prebuilt files and config.xml are in each app’s tv-app directory.\n\nTG4 Ireland/Cúla4 DRM and Virgin Media live ad transitions/subtitles remain unresolved; see docs/STATUS.md. The full source/maintenance tree is in the separate source ZIP.\n')
- for p in [root/'RELEASING.md',root/'docs/STATUS.md',root/'dist/SHA256SUMS']:
-  z.write(p,'irish-tv-legacy/'+('releases/'+p.name if p.parent.name=='dist' else p.relative_to(root).as_posix()))
- for app in ['rte-player','virgin-media-play','tg4']:
-  base=root/'apps'/app
-  for name in ['README.md','VERSION']:z.write(base/name,'irish-tv-legacy/apps/'+app+'/'+name)
-  for folder in ['tv-app','worker']:
-   if not (base/folder).exists():continue
-   for p in sorted((base/folder).rglob('*')):
-    if p.is_file() and not any(x.startswith('.') for x in p.relative_to(base).parts):z.write(p,'irish-tv-legacy/'+p.relative_to(root).as_posix())
- for p in sorted((root/'dist').glob('*-unsigned.wgt')):z.write(p,'irish-tv-legacy/releases/'+p.name)
-out.with_suffix('.tmp').replace(out)
-print(out)
+import re
+from zipfile import ZIP_DEFLATED, ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+DIST = ROOT / "dist"
+OUTPUT = DIST / "irish-tv-tizen.zip"
+EXCLUDED_DIRS = {
+    ".git", "dist", "build", "node_modules", ".local", ".wrangler",
+    "__pycache__", ".settings", ".metadata", ".tv-app-previous",
+    ".tv-app-next",
+}
+EXCLUDED_SUFFIXES = {".har", ".p12", ".key", ".log", ".pyc"}
+SIGNATURE_NAME = re.compile(r"(?:author-signature|signature\d*)\.xml", re.IGNORECASE)
+
+
+def main():
+    DIST.mkdir(parents=True, exist_ok=True)
+    temporary = OUTPUT.with_suffix(".tmp")
+
+    with ZipFile(temporary, "w", ZIP_DEFLATED) as archive:
+        for path in sorted(ROOT.rglob("*")):
+            relative = path.relative_to(ROOT)
+            if not path.is_file():
+                continue
+            if any(part in EXCLUDED_DIRS for part in relative.parts):
+                continue
+            if path.name == ".DS_Store" or relative == Path("AGENTS.md"):
+                continue
+            if path.suffix.lower() in EXCLUDED_SUFFIXES or SIGNATURE_NAME.fullmatch(path.name):
+                continue
+            if path.name.startswith(".env") or path.name == ".dev.vars":
+                continue
+            archive.write(path, Path("irish-tv-tizen") / relative)
+
+        # Include the WGTs and checksum file, but no other generated dist files.
+        for path in sorted(DIST.glob("*.wgt")):
+            archive.write(path, Path("irish-tv-tizen") / "dist" / path.name)
+        checksums = DIST / "SHA256SUMS"
+        if checksums.is_file():
+            archive.write(checksums, Path("irish-tv-tizen") / "dist" / checksums.name)
+
+    with ZipFile(temporary) as archive:
+        names = archive.namelist()
+        if archive.testzip() is not None or len(names) != len(set(names)):
+            temporary.unlink(missing_ok=True)
+            raise ValueError("Repository ZIP is corrupt or contains duplicate paths")
+        if any(name.startswith("irish-tv-tizen/.git/") for name in names):
+            raise ValueError("Repository ZIP unexpectedly contains Git metadata")
+        if any("/tv-app/" in name for name in names):
+            raise ValueError("Repository ZIP unexpectedly contains generated tv-app folders")
+
+    temporary.replace(OUTPUT)
+    print(OUTPUT)
+
+
+if __name__ == "__main__":
+    main()

@@ -3,7 +3,6 @@
 *.zip
 *.har
 *.p12
-*.pem
 *.key
 node_modules/
 dist/
