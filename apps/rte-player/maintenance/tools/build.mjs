@@ -329,6 +329,16 @@ html = once(html,'"assetPrefix":"' + base + '"','"assetPrefix":"."');
 html = once(html,'<head>', '<head><script>window.__rteBase=' + JSON.stringify(base) + ';</script><script src="./polyfill.js"></script><script src="./fetch.js"></script><script src="./encoding.js"></script><script src="./moment.js"></script><script src="./zones.js"></script><script src="./patterns.js"></script><script src="./labels.js"></script><script src="./compat.js"></script>');
 html = once(html,'</body>', '<div id="rte-status" role="alert" style="display:none;position:fixed;bottom:5%;left:5%;right:5%;z-index:2147483647;background:#17171e;color:white;padding:20px;font:26px sans-serif"></div></body>');
 if (brand === 'vestel') {
+    // NaCl TLS transport: gives the old TV a modern TLS stack for RTÉ media hosts.
+    for (const file of ['logger.js','cdn-journal.js','tls-transport.js','tls-bootstrap.js']) {
+        write(file, fs.readFileSync(path.join(root,'widget',file),'utf8'));
+    }
+    for (const file of ['tls-client.nexe','tls-client.nmf','ca-roots.pem','LICENSE-MbedTLS.txt','NOTICE-NaCl.txt','LICENSE-CA.txt','LICENSE-zlib.txt','THIRD_PARTY_NOTICES.txt']) {
+        write(file, fs.readFileSync(path.join(root,'widget',file)));
+    }
+    html = once(html, '<script src="./fetch.js"></script>',
+        '<script src="./logger.js"></script><script src="./cdn-journal.js"></script><script src="./tls-transport.js"></script><script src="./tls-bootstrap.js"></script><script src="./fetch.js"></script>');
+
     write('startup.js',legacyJS(fs.readFileSync(path.join(root,'widget/startup.js'),'utf8'),'startup.js'));
     html = once(html, '<script src="./encoding.js"></script>',
         '<script src="./startup.js"></script><script src="./encoding.js"></script>');
