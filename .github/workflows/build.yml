@@ -106,10 +106,9 @@ jobs:
       - name: Upload WGTs
         uses: actions/upload-artifact@v4
         with:
-          name: irish-tv-tizen-wgts-${{ github.run_number }}
+          name: irish-tv-tizen
           path: |
             dist/*.wgt
-            dist/SHA256SUMS
           if-no-files-found: error
 
       - name: Create GitHub Release
@@ -117,13 +116,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          date_utc=$(date -u +%Y%m%d)
+          date_utc=$(date -u +%Y-%m-%d)
           title_date=$(date -u +%Y-%m-%d)
-          tag="wgt-${date_utc}-${GITHUB_RUN_ID}"
+          tag="${date_utc}_${GITHUB_RUN_ID}"
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/*.wgt dist/SHA256SUMS --clobber
+            gh release upload "$tag" dist/*.wgt --clobber
           else
-            gh release create "$tag" dist/*.wgt dist/SHA256SUMS \
+            gh release create "$tag" dist/*.wgt \
               --target "$GITHUB_SHA" \
               --title "Irish TV apps ${title_date} (#${GITHUB_RUN_NUMBER})" \
               --generate-notes
