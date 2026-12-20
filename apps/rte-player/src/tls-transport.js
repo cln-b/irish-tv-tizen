@@ -1,6 +1,7 @@
 (function (root) {
     'use strict';
     var CONFIG_KEY = 'ytaf-configuration';
+    var MAX_MODULE_RESTARTS = 12;
     function validMode(value) { return value === '1.2' || value === '1.3' ? value : 'auto'; }
     function validProxyMode(value) {
         if (value === 'off' || value === false) return 'off';
@@ -105,7 +106,8 @@
         return result;
     }
     function create(container, log, changed) {
-        var module, startTimer, crashed = false, ready = false, failed = false, sequence = 0, active = 0, requests = {}, queue = [], mode = 'auto';
+        var module, startTimer, restartTimer, restartCount = 0, recovering = false;
+        var crashed = false, ready = false, failed = false, sequence = 0, active = 0, requests = {}, queue = [], mode = 'auto';
         var mediaActive = 0, otherActive = 0, backgroundActive = 0, pumpTimer = null;
         var stats = { api: {}, video: {}, errors: 0, completed: 0, bytes: 0 }, extendedDiagnostics = false, collectProblemCDNs = false;
         var last = { api: 'unknown', video: 'unknown' }, diagnostics = [], logDiagnosticReply = false, mediaKey = '', media = { video: 'unknown', audio: 'unknown' }, ciphers = { api: 'unknown', video: 'unknown', audio: 'unknown' }, lastNotice = '';
@@ -238,7 +240,8 @@
                 audio: media.audio, apiCipher: ciphers.api, videoCipher: ciphers.video, audioCipher: ciphers.audio,
                 proxy: !!(proxyMode !== 'off' && proxy.base), proxyMode: proxyMode, proxyPromoted: Object.keys(promotedGroups),
                 proxyTls: proxy.tls, proxyCompleted: proxy.completed, proxyErrors: proxy.errors,
-                completed: stats.completed, bytes: stats.bytes, errors: stats.errors, ready: ready, failed: failed };
+                completed: stats.completed, bytes: stats.bytes, errors: stats.errors, ready: ready, failed: failed,
+                restarts: restartCount, recovering: recovering };
         }
         // Cached responses can outlive the local listener and its per-session URL prefix.
         function directAssets(input) {
@@ -345,7 +348,7 @@
                     port: +(u.port || 443), path: (u.pathname.charAt(0) === '/' ? u.pathname : '/' + u.pathname) + u.search,
                     headers: lines, body: r.body, mode: r.mode, freshConnection: r.retries > 0 });
                 if (!sent) {
-                    moduleFailure(true, true);
+                    moduleFailure(true, true, 'send-failed');
                     return;
                 }
             }
@@ -405,16 +408,11 @@
             }
             requests[r.id] = r; queue.push(r);
             trace(r, 'net.queued', 'attempt=initial');
-            if (failed) setTimeout(function () { trace(r, 'net.end', 'reason=module-unavailable'); remove(r); callback({ type: 'error', error: 'NaCl transport unavailable' }); }, 0);
+            if (failed && !recovering) setTimeout(function () { trace(r, 'net.end', 'reason=module-unavailable'); remove(r); callback({ type: 'error', error: 'NaCl transport unavailable' }); }, 0);
             else pump();
             return r;
         }
-        function moduleFailure(terminal, deferCallbacks) {
-            crashed = crashed || terminal;
-            clearTimeout(startTimer);
-            proxy.port = 0; proxy.secret = ''; proxy.base = '';
-            if (failed) return;
-            failed = true; ready = false; log.record('tls.module-error', 'NaCl transport unavailable');
+        function failPendingRequests(deferCallbacks) {
             Object.keys(requests).forEach(function (id) {
                 var r = requests[id];
                 if (!r) return;
@@ -424,6 +422,52 @@
                 if (deferCallbacks) setTimeout(function () { cb({ type: 'error', error: 'NaCl transport unavailable' }); }, 0);
                 else cb({ type: 'error', error: 'NaCl transport unavailable' });
             });
+        }
+        function moduleFailure(recoverable, deferCallbacks, reason) {
+            if (recovering) return;
+            if (failed && !recoverable) return;
+            var detail = String(reason || 'unavailable').replace(/[^a-z0-9-]/gi, '').slice(0, 24) || 'unavailable';
+            crashed = crashed || !recoverable;
+            clearTimeout(startTimer);
+            proxy.port = 0; proxy.secret = ''; proxy.base = '';
+            if (recoverable && restartCount < MAX_MODULE_RESTARTS) {
+                failed = true; ready = false; recovering = true;
+                log.record('tls.module-restart', detail + '; attempt=' + (restartCount + 1) + '/' + MAX_MODULE_RESTARTS);
+                var keep = [], fail = [];
+                Object.keys(requests).forEach(function (id) {
+                    var r = requests[id];
+                    if (!r) return;
+                    // Body bytes already reached the XHR assembly buffer. Replaying
+                    // them would duplicate a prefix, so let the media stack retry
+                    // that request on a fresh XHR instead.
+                    if (r.active && r.received > 0) fail.push(r);
+                    else keep.push(r);
+                });
+                fail.forEach(function (r) {
+                    var cb = r.callback;
+                    trace(r, 'net.end', 'reason=module-restart-partial'); remove(r); r.callback = null;
+                    if (cb) setTimeout(function () { cb({ type: 'error', error: 'NaCl transport unavailable' }); }, 0);
+                });
+                keep.forEach(function (r) {
+                    if (r.active) releaseSlot(r);
+                    r.active = false; r.startedAt = 0; r.tlsReady = false; r.received = 0; r.status = 0;
+                    trace(r, 'net.restart', 'buffered=0');
+                    if (queue.indexOf(r) < 0) queue.push(r);
+                });
+                restartCount++;
+                restartTimer = setTimeout(function () {
+                    if (!recovering) return;
+                    log.record('tls.restart-timeout', 'attempt=' + restartCount + '/' + MAX_MODULE_RESTARTS);
+                    recovering = false; failed = true; ready = false;
+                    failPendingRequests(true); notify();
+                }, 30000);
+                startModule();
+                notify();
+                return;
+            }
+            failed = true; ready = false; recovering = false; crashed = true;
+            log.record('tls.module-error', 'NaCl transport unavailable; reason=' + detail);
+            failPendingRequests(deferCallbacks);
             notify();
         }
         container.addEventListener('message', function (event) {
@@ -469,8 +513,10 @@
             }
             if (m.type === 'ready') {
                 if (crashed) return;
-                if (!m.ok) { log.record('tls.module-init', 'code=' + m.code); moduleFailure(true); return; }
+                if (!m.ok) { log.record('tls.module-init', 'code=' + m.code); moduleFailure(true, true, 'init-not-ok'); return; }
                 clearTimeout(startTimer);
+                clearTimeout(restartTimer);
+                recovering = false;
                 failed = false; ready = true;
                 log.record('tls.ready', 'Mbed TLS 3.6.7; certificate and hostname verification required'); pump(); return;
             }
@@ -504,7 +550,7 @@
                         var cb = r.callback; abort(r, 'redirect-rejected'); cb({ type: 'error', error: 'Unsafe or excessive redirect' }); return;
                     }
                     if (!postNative({ type: 'abort', id: r.id })) {
-                        moduleFailure(true, true);
+                        moduleFailure(true, true, 'send-failed');
                         return;
                     }
                     trace(r, 'net.end', 'reason=redirect; status=' + m.status);
@@ -572,7 +618,7 @@
             r.callback(m);
         }, true);
         function onModuleFailure(event) {
-            if (event.target === module) moduleFailure(true);
+            if (event.target === module) moduleFailure(true, true, event.type);
         }
         container.addEventListener('error', onModuleFailure, true);
         container.addEventListener('crash', onModuleFailure, true);
@@ -589,8 +635,8 @@
             diagnostics = []; logDiagnosticReply = false;
             module = root.document.createElement('embed'); module.type = 'application/x-nacl'; module.src = 'tls-client.nmf';
             module.width = 1; module.height = 1;
-            if (previous) container.removeChild(previous);
-            startTimer = setTimeout(function () { if (!ready) moduleFailure(false); }, 30000);
+            try { if (previous) container.removeChild(previous); } catch (_) {}
+            startTimer = setTimeout(function () { if (!ready) moduleFailure(true, true, 'startup-timeout'); }, 30000);
             container.appendChild(module);
             notify();
         }
@@ -605,7 +651,7 @@
                 if (proxyMode !== 'auto' || !proxy.base || promotedGroups.youtube_s) return false;
                 return promoteGroup('youtube_s', 'script-error');
             },
-            restartFailedModule: function () { if (failed) startModule(); },
+            restartFailedModule: function () { if (failed && !recovering) moduleFailure(true, true, 'manual'); },
             setCDNCollection: function (value) {
                 collectProblemCDNs = value === true;
                 if (journal && journal.resetCandidates) journal.resetCandidates(); notify();

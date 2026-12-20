@@ -4,6 +4,8 @@ The TV's WebKit rejects the certificate chain for `vod.rte.ie` and `live.rte.ie`
 
 The CA bundle source is `assets/ca-roots.pem`, following the layout used by TizenTube Legacy. Both the native build and widget build use this file. The generated widget includes it as `ca-roots.pem`; there is no separate copy to maintain under `src/`. The built binary and JS transport are in `../src/`.
 
+If the NaCl module crashes, fails to start, or cannot send a request, the app creates a fresh one instead of giving up. It can retry up to 12 times. Requests that have not received any data are moved to the new module; partially received requests are failed once so Shaka can retry them cleanly. Logs record restart and ready events without URLs or secrets, and diagnostics expose restart/recovery state.
+
 ## Building
 
 You need the NaCl SDK pepper toolchain, Mbed TLS 3.6.7 and zlib 1.3.1:
